@@ -1,0 +1,8 @@
+{
+  "name": "Remix: Remix: 習慣打卡曆",
+  "description": "一個現代簡約、溫和風格的每日習慣打卡與月曆統計應用，客製化習慣、數據餅圖完成度一目了然。",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
