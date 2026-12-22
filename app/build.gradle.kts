@@ -24,7 +24,7 @@ android {
       val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
       storeFile = file(keystorePath)
       storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
+      keyAlias = "my-key-alias"
       keyPassword = System.getenv("KEY_PASSWORD")
     }
     // Use the project's debug key when supplied by CI; otherwise keep the SDK default.
