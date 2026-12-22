@@ -1,7 +1,7 @@
 package com.example.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -11,270 +11,237 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.data.model.CheckIn
-import java.util.Calendar
-import java.util.Locale
-
-data class CalendarDate(
-    val year: Int,
-    val month: Int,
-    val day: Int,
-    val isCurrentMonth: Boolean
-) {
-    val dateString: String
-        get() = String.format(Locale.US, "%04d-%02d-%02d", year, month + 1, day)
-}
+import com.example.util.MonthProgress
+import java.time.LocalDate
+import java.time.YearMonth
+import kotlin.math.roundToInt
 
 @Composable
 fun HabitCalendarView(
-    year: Int,
-    month: Int,
-    checkIns: List<CheckIn>,
-    onDayClick: (String) -> Unit,
-    onMonthNavigate: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    name: String,
+    progress: MonthProgress,
+    onSwitch: () -> Unit,
+    onSetChecked: (LocalDate, Boolean) -> Unit,
+    onNavigate: (Int) -> Unit,
+    onToday: () -> Unit
 ) {
-    val checkInDatesSet = remember(checkIns) {
-        checkIns.map { it.dateString }.toSet()
-    }
-
-    val calendarDates = remember(year, month) {
-        val list = ArrayList<CalendarDate>()
-        val cal = Calendar.getInstance()
-        cal.set(Calendar.YEAR, year)
-        cal.set(Calendar.MONTH, month)
-        cal.set(Calendar.DAY_OF_MONTH, 1)
-
-        val firstDayOfWeek = cal.get(Calendar.DAY_OF_WEEK)
-        // Adjust for starting on Sunday
-        val prevDaysCount = firstDayOfWeek - 1
-
-        val prevMonthCal = cal.clone() as Calendar
-        prevMonthCal.add(Calendar.MONTH, -1)
-        val prevMonthMax = prevMonthCal.getActualMaximum(Calendar.DAY_OF_MONTH)
-        for (i in prevDaysCount - 1 downTo 0) {
-            val day = prevMonthMax - i
-            list.add(CalendarDate(
-                year = prevMonthCal.get(Calendar.YEAR),
-                month = prevMonthCal.get(Calendar.MONTH),
-                day = day,
-                isCurrentMonth = false
-            ))
-        }
-
-        val currentMax = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
-        for (day in 1..currentMax) {
-            list.add(CalendarDate(
-                year = year,
-                month = month,
-                day = day,
-                isCurrentMonth = true
-            ))
-        }
-
-        val nextMonthCal = cal.clone() as Calendar
-        nextMonthCal.add(Calendar.MONTH, 1)
-        var nextDay = 1
-        while (list.size < 42) {
-            list.add(CalendarDate(
-                year = nextMonthCal.get(Calendar.YEAR),
-                month = nextMonthCal.get(Calendar.MONTH),
-                day = nextDay++,
-                isCurrentMonth = false
-            ))
-        }
-        list
-    }
-
-    // Header displaying current month (e.g. "2026年 6月")
-    val monthNames = arrayOf("1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月")
-    val yearMonthText = "${year}年 ${monthNames.getOrElse(month) { "${month + 1}月" }}"
-
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceVariant),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            // Month navigation row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = { onMonthNavigate(-1) },
-                    modifier = Modifier.testTag("prev_month_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                        contentDescription = "上一個月",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                Text(
-                    text = yearMonthText,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                IconButton(
-                    onClick = { onMonthNavigate(1) },
-                    modifier = Modifier.testTag("next_month_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = "下一個月",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Weekday labels
-            val weekdayLabels = arrayOf("日", "一", "二", "三", "四", "五", "六")
-            Row(modifier = Modifier.fillMaxWidth()) {
-                weekdayLabels.forEach { label ->
-                    Text(
-                        text = label,
-                        modifier = Modifier.weight(1f),
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (label == "日" || label == "六") {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            // 7x6 Calendar dates grid
-            val rows = 6
-            val columns = 7
-            for (r in 0 until rows) {
+    var removing by rememberSaveable { mutableStateOf<String?>(null) }
+    val today = progress.today
+    val colors = MaterialTheme.colorScheme
+    val done = today in progress.checked
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Surface(shape = RoundedCornerShape(22.dp), color = colors.primary) {
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 1.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    for (c in 0 until columns) {
-                        val index = r * columns + c
-                        val date = calendarDates.getOrNull(index)
-                        if (date != null) {
-                            val isChecked = checkInDatesSet.contains(date.dateString)
-                            
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .aspectRatio(1f)
-                                    .padding(1.5.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                val cellModifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(CircleShape)
-                                    .testTag("calendar_day_${date.dateString}")
-                                    .clickable { onDayClick(date.dateString) }
-
-                                val isToday = remember(date) {
-                                    val today = Calendar.getInstance()
-                                    today.get(Calendar.YEAR) == date.year &&
-                                            today.get(Calendar.MONTH) == date.month &&
-                                            today.get(Calendar.DAY_OF_MONTH) == date.day
-                                }
-
-                                if (isChecked) {
-                                    Box(
-                                        modifier = cellModifier.background(MaterialTheme.colorScheme.primary),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center
-                                        ) {
-                                            Text(
-                                                text = date.day.toString(),
-                                                color = MaterialTheme.colorScheme.onPrimary,
-                                                style = MaterialTheme.typography.bodyMedium.copy(
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            )
-                                            Icon(
-                                                imageVector = Icons.Default.Check,
-                                                contentDescription = "已完成",
-                                                tint = MaterialTheme.colorScheme.onPrimary,
-                                                modifier = Modifier.size(10.dp)
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    Box(
-                                        modifier = cellModifier
-                                            .background(
-                                                if (isToday) {
-                                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.15f)
-                                                } else if (date.isCurrentMonth) {
-                                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
-                                                } else {
-                                                    Color.Transparent
-                                                }
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = date.day.toString(),
-                                            color = if (date.isCurrentMonth) {
-                                                if (isToday) {
-                                                    MaterialTheme.colorScheme.secondary
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurface
-                                                }
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
-                                            },
-                                            style = MaterialTheme.typography.bodyMedium.copy(
-                                                fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal
-                                            )
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            Box(modifier = Modifier.weight(1f))
+                    Row(
+                        Modifier.weight(1f).heightIn(min = 48.dp)
+                            .clickable(onClickLabel = "切換習慣", onClick = onSwitch),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            name, Modifier.weight(1f, fill = false),
+                            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                            maxLines = 3, overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(Icons.Default.KeyboardArrowDown, "切換習慣", Modifier.size(22.dp))
+                    }
+                    val thisMonth = progress.month == YearMonth.from(today)
+                    Button(
+                        onClick = { if (thisMonth) onSetChecked(today, !done) else onToday() },
+                        modifier = Modifier.testTag(if (thisMonth) "today_check_in" else "return_to_today")
+                            .semantics {
+                                if (thisMonth && done) stateDescription = "已完成，點選可取消今日打卡"
+                            },
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.onPrimary, contentColor = colors.primary),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        if (thisMonth) {
+                            Icon(
+                                if (done) Icons.Default.CheckCircle else Icons.Default.Check,
+                                null, Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Text(
+                            when {
+                                !thisMonth -> "回到本月"
+                                done -> "今日已完成"
+                                else -> "今日打卡"
+                            },
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(
+                            "${progress.month.monthValue} 月已完成 ${progress.count} / ${progress.days} 天",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text("${(progress.rate * 100).roundToInt()}%", fontWeight = FontWeight.Bold)
+                    }
+                    LinearProgressIndicator(
+                        progress = { progress.rate },
+                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                        color = colors.onPrimary,
+                        trackColor = colors.onPrimary.copy(alpha = .22f)
+                    )
+                }
+            }
+        }
+        Panel(padding = 12.dp) {
+            MonthNavigation(progress, onNavigate)
+            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                for (label in "日一二三四五六") {
+                    Text(
+                        label.toString(), Modifier.weight(1f), textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (label == '日' || label == '六') colors.primary else colors.onSurfaceVariant
+                    )
+                }
+            }
+            for (week in progress.calendar.weeks) {
+                Row(Modifier.fillMaxWidth()) {
+                    for (date in week) {
+                        val checked = date in progress.checked
+                        CalendarCell(
+                            date, progress.month, today, checked, modifier = Modifier.weight(1f)
+                        ) {
+                            if (checked && date != today) removing = date.toString()
+                            else onSetChecked(date, !checked)
                         }
                     }
                 }
             }
+            HorizontalDivider(Modifier.padding(top = 10.dp))
+            Row(
+                Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(12.dp).border(1.5.dp, colors.primary, CircleShape))
+                Text("今天", Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelMedium)
+                Spacer(Modifier.width(20.dp))
+                Box(Modifier.size(12.dp).background(colors.primary, CircleShape))
+                Text("已打卡", Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelMedium)
+                Spacer(Modifier.width(20.dp))
+                Text("可點選過去日期補登", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+            }
+        }
+    }
+    removing?.let { value ->
+        ConfirmDialog(
+            title = "取消這天的打卡？",
+            description = "移除 $value 的打卡紀錄，連續天數也會重新計算。",
+            confirm = "確認取消",
+            dismiss = "保留紀錄",
+            tag = "confirm_cancel_check_in_button",
+            onDismiss = { removing = null },
+            onConfirm = {
+                onSetChecked(LocalDate.parse(value), false)
+                removing = null
+            }
+        )
+    }
+}
+
+@Composable
+internal fun MonthNavigation(progress: MonthProgress, onNavigate: (Int) -> Unit) {
+    val month = progress.month
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = { onNavigate(-1) }, modifier = Modifier.testTag("prev_month_button")) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "上一個月")
+        }
+        Text(
+            "${month.year} 年 ${month.monthValue} 月",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold
+        )
+        IconButton(onClick = { onNavigate(1) }, modifier = Modifier.testTag("next_month_button")) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "下一個月")
+        }
+    }
+}
+
+@Composable
+private fun CalendarCell(
+    date: LocalDate,
+    month: YearMonth,
+    today: LocalDate,
+    checked: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val inMonth = date.monthValue == month.monthValue
+    val isToday = date == today
+    // Old versions allowed future check-ins. They can still be removed, never added.
+    val enabled = date <= today || checked
+    val fill = when {
+        checked && inMonth -> colors.primary
+        checked || isToday -> colors.primaryContainer
+        else -> Color.Transparent
+    }
+    val text = when {
+        checked && inMonth -> colors.onPrimary
+        checked || isToday -> colors.primary
+        !enabled -> colors.onSurfaceVariant.copy(alpha = .5f)
+        !inMonth -> colors.onSurfaceVariant.copy(alpha = .72f)
+        else -> colors.onSurface
+    }
+    Box(
+        modifier.height(48.dp).testTag("calendar_day_$date")
+            .semantics {
+                contentDescription = "${date.year}年${date.monthValue}月${date.dayOfMonth}日" + if (isToday) "，今天" else ""
+                stateDescription = when {
+                    checked -> "已打卡"
+                    !enabled -> "未到日期"
+                    else -> "未打卡"
+                }
+            }
+            .clip(CircleShape)
+            .clickable(
+                enabled = enabled, role = Role.Button,
+                onClickLabel = if (checked) "取消打卡" else "打卡", onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            Modifier.widthIn(max = 42.dp).aspectRatio(1f)
+                .then(if (isToday) Modifier.border(1.5.dp, colors.primary, CircleShape) else Modifier)
+                .padding(if (isToday) 3.dp else 2.dp)
+                .background(fill, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                date.dayOfMonth.toString(), color = text,
+                fontWeight = if (isToday || checked) FontWeight.Bold else FontWeight.Medium,
+                style = MaterialTheme.typography.bodyMedium
+            )
         }
     }
 }

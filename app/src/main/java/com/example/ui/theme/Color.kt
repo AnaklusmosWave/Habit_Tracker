@@ -2,14 +2,24 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val CozyPeachPrimary = Color(0xFF6750A4)
-val SoftSageSecondary = Color(0xFFE2F1FF)     // Soft clean light blue accent
-val WarmSandTertiary = Color(0xFF0F172A)      // Dark slate text
-val MilkCreamBackground = Color(0xFFF8FAFC)   // Crisp light gray background
-val DeepCharcoalText = Color(0xFF0F172A)      // High-Contrast dark text
-val WarmSurface = Color(0xFFFFFFFF)           // Solid crisp white card surface
-val MutedSlate = Color(0xFF64748B)            // Medium label slate text
-val TrackBeige = Color(0xFFE2E8F0)            // Clean light border gray
-val WhiteOuterBorder = Color(0x33000000)      // Subtle card drop shadow shadow or borders
+data class Swatch(val name: String, val light: Color, val dark: Color) {
+    fun color(darkMode: Boolean) = if (darkMode) dark else light
+}
 
+// Keep the indices stable: they are the values stored by previous versions.
+val accents = listOf(
+    Swatch("蔚藍海", Color(0xFF245BA0), Color(0xFFACD0FF)),
+    Swatch("蜜桃橘", Color(0xFFB1442C), Color(0xFFFFB59E)),
+    Swatch("晴空綠", Color(0xFF206C50), Color(0xFF90DCBB)),
+    Swatch("薰衣草", Color(0xFF6747A5), Color(0xFFD1B9FF)),
+    Swatch("煙燻灰", Color(0xFF42556A), Color(0xFFBFD1E4))
+)
 
+val backgrounds = listOf(
+    Swatch("預設藍灰", Color(0xFFF3F6FB), Color(0xFF0F172A)),
+    Swatch("極簡純粹", Color.White, Color(0xFF0A0A0A)),
+    Swatch("溫暖杏色", Color(0xFFFAF6EE), Color(0xFF1C1A17)),
+    Swatch("雅緻粉櫻", Color(0xFFFFF0F5), Color(0xFF1E121E)),
+    Swatch("清新薄荷", Color(0xFFF2F9F3), Color(0xFF0E1A11)),
+    Swatch("靜謐冰藍", Color(0xFFF0F5FA), Color(0xFF0B132B))
+)
