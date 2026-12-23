@@ -3,10 +3,12 @@ package com.example
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.HabitText
 import com.example.data.local.AppDatabase
 import com.example.data.repository.HabitRepository
 import com.example.util.CalendarMonth
 import com.example.util.Streaks
+import java.io.ByteArrayOutputStream
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
@@ -68,6 +70,57 @@ class HabitRepositoryTest {
         val january = repository.progress(id, CalendarMonth(YearMonth.of(2026, 1)), day).first()
         assertTrue(LocalDate.of(2025, 12, 31) in january.checked)
         assertEquals(31, january.count)
+    }
+
+    @Test
+    fun missedIsRecordedButNotCompletedAndCanBeCorrected() = runBlocking {
+        val id = repository.addHabit("散步")
+        repository.setChecked(id, day.minusDays(1), true, day)
+        assertEquals(1, repository.streaks(id, day).first().current)
+        repository.recordToday(id, false, day)
+        repository.recordToday(id, true, day) // a second swipe cannot replace today's answer
+        val missed = repository.dailyRecords(day).first().single()
+        assertFalse(missed.completed)
+        assertEquals(Streaks(0, 1, 1), repository.streaks(id, day).first())
+        val progress = repository.progress(id, page, day).first()
+        assertEquals(setOf(day), progress.missed)
+        assertEquals(1, progress.missedCount)
+        assertEquals(1, progress.count)
+        repository.undoToday(missed, day.plusDays(1))
+        assertEquals(missed, repository.dailyRecords(day).first().single())
+        repository.undoToday(missed, day)
+        assertTrue(repository.dailyRecords(day).first().isEmpty())
+        repository.recordToday(id, false, day)
+        repository.setChecked(id, day, true, day)
+        assertTrue(repository.dailyRecords(day).first().single().completed)
+        assertEquals(0, repository.progress(id, page, day).first().missedCount)
+        assertEquals(Streaks(2, 2, 2), repository.streaks(id, day).first())
+    }
+
+    @Test
+    fun textRoundTripKeepsBothResultsRemindersAndOriginalOrder() = runBlocking {
+        val first = repository.addHabit("喝水 100% 💧\n%0A")
+        val second = repository.addHabit("閱讀")
+        repository.reorder(listOf(second, first))
+        repository.updateReminder(first, true, listOf(LocalTime.NOON, LocalTime.of(20, 30)))
+        repository.setChecked(first, day.minusDays(1), true, day)
+        repository.recordToday(first, false, day)
+        val original = repository.exportHabit(first)
+        val output = ByteArrayOutputStream()
+        original.writeTo(output)
+        val copy = repository.importHabit(HabitText.readFrom(output.toByteArray().inputStream(), day))
+        assertEquals(listOf(second, first, copy.id), repository.allHabits.first().map { it.id })
+        assertEquals(original.habit.copy(id = copy.id, sortOrder = 2), copy)
+        assertEquals(
+            original.records.map { it.copy(habitId = copy.id) },
+            repository.exportHabit(copy.id).records
+        )
+        assertEquals(original, repository.exportHabit(first))
+        val text = output.toString("UTF-8")
+        for (invalid in listOf("", "not a habit", text + "$day\t完成\t0", text.replace("未完成", "未知"),
+            text.replace("20:30", "30:10"), text.replace(day.toString(), "2026-03-01"))) {
+            assertTrue(runCatching { HabitText.readFrom(invalid.byteInputStream(), day) }.isFailure)
+        }
     }
 
     @Test
@@ -160,7 +213,7 @@ class HabitRepositoryTest {
             legacy.version = 1
         }
         val upgraded = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(AppDatabase.migration1To2)
+            .addMigrations(AppDatabase.migration1To2, AppDatabase.migration2To3)
             .addCallback(AppDatabase.firstRun)
             .build()
         try {
@@ -171,6 +224,8 @@ class HabitRepositoryTest {
             assertEquals(7, habit.reminderHour)
             assertEquals(45, habit.reminderMinute)
             assertTrue(habit.isReminderEnabled)
+            assertEquals(0, habit.sortOrder)
+            assertTrue(dao.recordsOn(day.toString()).first().single().completed)
             assertEquals(listOf(day.toString()), dao.history(7, day.toString()).first())
         } finally {
             upgraded.close()

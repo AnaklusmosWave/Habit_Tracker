@@ -13,7 +13,10 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.Habit
 
 @Composable
-fun HabitItemSettingsView(habit: Habit, onRename: (String) -> Unit, onAdd: () -> Unit, onDelete: () -> Unit) {
+fun HabitItemSettingsView(
+    habit: Habit, onRename: (String) -> Unit, onAdd: () -> Unit,
+    onExport: () -> Unit, onDelete: () -> Unit
+) {
     var name by rememberSaveable(habit.id) { mutableStateOf(habit.name) }
     var editing by rememberSaveable(habit.id) { mutableStateOf(false) }
     var confirming by rememberSaveable(habit.id) { mutableStateOf(false) }
@@ -52,6 +55,12 @@ fun HabitItemSettingsView(habit: Habit, onRename: (String) -> Unit, onAdd: () ->
             Spacer(Modifier.width(8.dp))
             Text("新增其他習慣")
         }
+        OutlinedButton(
+            onClick = onExport,
+            enabled = name.trim() == habit.name,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("export_habit")
+        ) { Text("輸出資料") }
+        Hint("將此習慣的打卡紀錄與提醒設定儲存為 .txt 檔。")
     }
     Panel(spacing = 12.dp) {
         Heading("移除此習慣")

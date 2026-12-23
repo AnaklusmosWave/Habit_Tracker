@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.model.CheckIn
 import com.example.data.model.Habit
 
-@Database(entities = [Habit::class, CheckIn::class], version = 2)
+@Database(entities = [Habit::class, CheckIn::class], version = 3)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun habitDao(): HabitDao
 
@@ -29,6 +29,15 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        internal val migration2To3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Tied ranks retain the original createdAt/id ordering.
+                db.execSQL("ALTER TABLE habits ADD COLUMN sortOrder INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE check_ins ADD COLUMN completed INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("CREATE INDEX index_check_ins_dateString ON check_ins(dateString)")
+            }
+        }
+
         // Only seed a newly created database. Deleting the last habit is intentional.
         internal val firstRun = object : Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
@@ -45,7 +54,7 @@ abstract class AppDatabase : RoomDatabase() {
             INSTANCE ?: Room.databaseBuilder(
                 context.applicationContext, AppDatabase::class.java, "habit_tracker_database"
             )
-                .addMigrations(migration1To2)
+                .addMigrations(migration1To2, migration2To3)
                 .addCallback(firstRun)
                 .build()
                 .also { INSTANCE = it }

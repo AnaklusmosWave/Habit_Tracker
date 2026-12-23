@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import androidx.room.withTransaction
+import com.example.data.HabitText
 import com.example.data.local.AppDatabase
 import com.example.data.model.CheckIn
 import com.example.data.model.Habit
@@ -15,6 +16,7 @@ import java.time.LocalTime
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -26,26 +28,69 @@ class HabitRepository(private val database: AppDatabase) {
     fun progress(id: Int, calendar: CalendarMonth, today: LocalDate): Flow<MonthProgress> =
         dao.visibleDates(id, calendar.start.toString(), calendar.endExclusive.toString())
             .distinctUntilChanged()
-            .map { dates -> MonthProgress(calendar, today, dates.mapNotNullTo(mutableSetOf(), ::parseDay)) }
+            .map { records ->
+                val checked = mutableSetOf<LocalDate>()
+                val missed = mutableSetOf<LocalDate>()
+                for (record in records) {
+                    val date = parseDay(record.dateString) ?: continue
+                    if (record.completed) checked += date else missed += date
+                }
+                MonthProgress(calendar, today, checked, missed)
+            }
             .flowOn(Dispatchers.Default)
+
+    fun dailyRecords(today: LocalDate) = dao.recordsOn(today.toString()).distinctUntilChanged()
 
     fun streaks(id: Int, today: LocalDate): Flow<Streaks> =
         dao.history(id, today.toString())
             .distinctUntilChanged()
             .map { StatsCalculator.calculate(it, today) }
+            .combine(dailyRecords(today)) { streaks, records ->
+                if (records.any { it.habitId == id && !it.completed }) streaks.copy(current = 0)
+                else streaks
+            }
             .flowOn(Dispatchers.Default)
+
+    suspend fun recordToday(id: Int, completed: Boolean, today: LocalDate = LocalDate.now()) {
+        dao.addRecord(id, today.toString(), System.currentTimeMillis(), completed)
+    }
+
+    suspend fun undoToday(record: CheckIn, today: LocalDate = LocalDate.now()) {
+        if (record.dateString == today.toString()) {
+            dao.undoRecord(record.habitId, record.dateString, record.timestamp)
+        }
+    }
 
     suspend fun setChecked(id: Int, date: LocalDate, checked: Boolean, today: LocalDate = LocalDate.now()) {
         if (!checked) {
             dao.deleteCheckIn(id, date.toString())
         } else if (date <= today) {
-            dao.addCheckIn(id, date.toString(), System.currentTimeMillis())
+            database.withTransaction {
+                val timestamp = System.currentTimeMillis()
+                dao.addRecord(id, date.toString(), timestamp, true)
+                dao.markCompleted(id, date.toString(), timestamp)
+            }
         }
     }
 
-    suspend fun addHabit(name: String): Int {
+    suspend fun addHabit(name: String): Int = database.withTransaction {
         require(name.isNotBlank())
-        return dao.insertHabit(Habit(name = name.trim())).toInt()
+        dao.insertHabit(Habit(name = name.trim(), sortOrder = dao.nextOrder())).toInt()
+    }
+
+    suspend fun reorder(ids: List<Int>) = database.withTransaction {
+        ids.forEachIndexed { index, id -> dao.setOrder(id, index) }
+    }
+
+    suspend fun exportHabit(id: Int): HabitText = database.withTransaction {
+        HabitText(requireNotNull(dao.getHabitById(id)), dao.allRecords(id))
+    }
+
+    suspend fun importHabit(data: HabitText): Habit = database.withTransaction {
+        val habit = data.habit.copy(id = 0, sortOrder = dao.nextOrder())
+        val id = dao.insertHabit(habit).toInt()
+        dao.insertCheckIns(data.records.map { it.copy(habitId = id) })
+        habit.copy(id = id)
     }
 
     suspend fun rename(id: Int, name: String) {

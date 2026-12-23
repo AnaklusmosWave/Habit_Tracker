@@ -1,19 +1,24 @@
 package com.example.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import com.example.data.HabitText
 import com.example.data.local.AppDatabase
+import com.example.data.model.CheckIn
 import com.example.data.model.Habit
 import com.example.data.repository.HabitRepository
 import com.example.util.CalendarMonth
 import com.example.util.MonthProgress
+import com.example.util.ReminderNotifications
 import com.example.util.ReminderScheduler
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -25,14 +30,14 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
-enum class Section { Calendar, Stats, Reminders, Habit, Settings }
+enum class Section { Daily, Calendar, Stats, Reminders, Habit, Settings }
 
 sealed interface HabitState {
     data object Loading : HabitState
@@ -41,7 +46,8 @@ sealed interface HabitState {
     data class Ready(
         val habits: List<Habit>,
         val habit: Habit,
-        val progress: MonthProgress
+        val progress: MonthProgress,
+        val todayRecords: List<CheckIn>
     ) : HabitState
 }
 
@@ -68,8 +74,9 @@ class HabitViewModel(application: Application, private val saved: SavedStateHand
                 flowOf<HabitState>(HabitState.Empty)
             } else {
                 val month = selectedMonth?.let(YearMonth::parse) ?: YearMonth.from(day)
-                repository.progress(active.id, CalendarMonth(month), day)
-                    .map { HabitState.Ready(habits, active, it) }
+                combine(repository.progress(active.id, CalendarMonth(month), day), repository.dailyRecords(day)) {
+                    progress, records -> HabitState.Ready(habits, active, progress, records)
+                }
             }
         }.flatMapLatest { it }.catch { emit(HabitState.Failed) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HabitState.Loading)
@@ -104,6 +111,56 @@ class HabitViewModel(application: Application, private val saved: SavedStateHand
 
     fun setChecked(id: Int, day: LocalDate, checked: Boolean) = write {
         repository.setChecked(id, day, checked)
+    }
+
+    fun recordToday(id: Int, day: LocalDate, completed: Boolean) = write {
+        refreshDate()
+        if (day == today.value) repository.recordToday(id, completed, day)
+    }
+
+    fun undoToday(record: CheckIn) = write {
+        refreshDate()
+        repository.undoToday(record, today.value)
+    }
+
+    fun reorder(ids: List<Int>) = write {
+        // Reordering the default first row shouldn't switch the selected calendar.
+        saved["selectedHabit"] = (state.value as? HabitState.Ready)?.habit?.id
+        repository.reorder(ids)
+    }
+
+    fun exportHabit(id: Int, uri: Uri) = write("輸出失敗，請確認儲存位置後再試") {
+        val data = repository.exportHabit(id)
+        withContext(Dispatchers.IO) {
+            val output = getApplication<Application>().contentResolver.openOutputStream(uri, "wt")
+            data.writeTo(requireNotNull(output))
+        }
+        notices.trySend("已輸出習慣資料")
+    }
+
+    fun importHabit(uri: Uri) = write("匯入失敗，請選擇本程式輸出的 .txt 檔案") {
+        val data = withContext(Dispatchers.IO) {
+            val input = getApplication<Application>().contentResolver.openInputStream(uri)
+            HabitText.readFrom(requireNotNull(input))
+        }
+        val habit = repository.importHabit(data)
+        selectHabit(habit.id)
+        goToToday()
+        if (habit.isReminderEnabled) {
+            try {
+                ReminderScheduler.refresh(getApplication(), habit)
+                if (!ReminderNotifications.available(getApplication())) {
+                    notices.trySend("已匯入習慣，請在提醒設定開啟系統通知")
+                    return@write
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: RuntimeException) {
+                notices.trySend("已匯入習慣，但提醒未排程，請重新設定提醒")
+                return@write
+            }
+        }
+        notices.trySend("已匯入為新習慣")
     }
 
     fun addHabit(name: String) = write {
@@ -153,14 +210,14 @@ class HabitViewModel(application: Application, private val saved: SavedStateHand
         notices.trySend("已清除所有習慣和打卡紀錄")
     }
 
-    private fun write(block: suspend () -> Unit) {
+    private fun write(error: String = "操作未完成，請稍後再試", block: suspend () -> Unit) {
         viewModelScope.launch {
             try {
                 writes.withLock { block() }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                notices.trySend("操作未完成，請稍後再試")
+                notices.trySend(error)
             }
         }
     }

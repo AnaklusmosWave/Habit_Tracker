@@ -36,7 +36,7 @@ class CalendarInteractionTest {
                     HabitCalendarView(
                         name = "測試很長的習慣名稱也能在窄螢幕中顯示",
                         progress = MonthProgress(CalendarMonth(YearMonth.from(day)), day, setOf(past)),
-                        onSwitch = {}, onNavigate = {}, onToday = {},
+                        onNavigate = {}, onToday = {},
                         onSetChecked = { date, checked -> changes += date to checked }
                     )
                 }

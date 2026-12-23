@@ -1,9 +1,11 @@
 package com.example.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -21,7 +23,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
-import com.example.data.model.Habit
 import com.example.ui.components.*
 import com.example.ui.theme.Appearance
 import kotlinx.coroutines.launch
@@ -36,6 +37,17 @@ fun HabitApp(model: HabitViewModel, appearance: Appearance, onAppearance: (Appea
     val scope = rememberCoroutineScope()
     val messages = remember { SnackbarHostState() }
     var adding by rememberSaveable { mutableStateOf(false) }
+    var exportId by rememberSaveable { mutableStateOf<Int?>(null) }
+    val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) exportId?.let { model.exportHabit(it, uri) }
+        exportId = null
+    }
+    val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            adding = false
+            model.importHabit(uri)
+        }
+    }
     var previous by rememberSaveable { mutableStateOf(Section.Calendar) }
     val inSettings = section == Section.Settings
     val openDrawer: () -> Unit = { scope.launch { drawer.open() } }
@@ -47,11 +59,14 @@ fun HabitApp(model: HabitViewModel, appearance: Appearance, onAppearance: (Appea
     BackHandler(!drawer.isOpen && section != Section.Calendar, onBack = goBack)
     ModalNavigationDrawer(
         drawerState = drawer,
-        gesturesEnabled = !inSettings,
+        // A rightward drag on a closed drawer belongs to the pager or daily note.
+        gesturesEnabled = drawer.isOpen,
         drawerContent = {
             HabitDrawer(
+                isOpen = drawer.isOpen,
                 habits = active?.habits.orEmpty(),
                 selected = active?.habit?.id,
+                onReorder = model::reorder,
                 onSelect = {
                     model.selectHabit(it)
                     scope.launch { drawer.close() }
@@ -107,16 +122,43 @@ fun HabitApp(model: HabitViewModel, appearance: Appearance, onAppearance: (Appea
                 Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding(),
                 contentAlignment = Alignment.TopCenter
             ) {
-                key(section, active?.habit?.id) {
-                    Column(
-                        modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
+                if (!inSettings && active != null) {
+                    val current = pages.indexOfFirst { it.first == section }
+                    val pager = rememberPagerState(initialPage = current) { pages.size }
+                    LaunchedEffect(section) {
+                        if (pager.settledPage != current) pager.scrollToPage(current)
+                        snapshotFlow { pager.settledPage }.collect { page ->
+                            if (page != current) model.show(pages[page].first)
+                        }
+                    }
+                    HorizontalPager(
+                        state = pager,
+                        modifier = Modifier.fillMaxSize().testTag("habit_pages"),
+                        verticalAlignment = Alignment.Top
+                    ) { index ->
+                        val page = pages[index].first
+                        if (page == Section.Daily) {
+                            DailyCheckInView(
+                                habits = active.habits,
+                                today = active.progress.today,
+                                records = active.todayRecords,
+                                onRecord = model::recordToday,
+                                onUndo = model::undoToday
+                            )
+                        } else key(active.habit.id) {
+                            PageColumn {
+                                HabitPage(active, page, model, onAdd = { adding = true }, onExport = {
+                                    exportId = active.habit.id
+                                    val name = active.habit.name.take(50).replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), "_")
+                                    saveFile.launch("$name.txt")
+                                })
+                            }
+                        }
+                    }
+                } else {
+                    PageColumn {
                         when {
                             inSettings -> SettingsCenterView(appearance, onAppearance, model::addExamples, model::clear)
-                            active != null -> HabitPage(active, section, model, openDrawer) { adding = true }
                             state == HabitState.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
                             state == HabitState.Failed -> EmptyPage(
                                 "無法讀取本機資料", "紀錄未被清除，請重試。", "重新載入", model::retry
@@ -133,6 +175,7 @@ fun HabitApp(model: HabitViewModel, appearance: Appearance, onAppearance: (Appea
     if (adding) {
         AddHabitDialog(
             onDismiss = { adding = false },
+            onImport = { openFile.launch(arrayOf("text/plain")) },
             onAdd = {
                 model.addHabit(it)
                 adding = false
@@ -142,18 +185,30 @@ fun HabitApp(model: HabitViewModel, appearance: Appearance, onAppearance: (Appea
 }
 
 @Composable
+private fun PageColumn(content: @Composable ColumnScope.() -> Unit) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            modifier = Modifier.widthIn(max = 600.dp).fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            content = content
+        )
+    }
+}
+
+@Composable
 private fun HabitPage(
     state: HabitState.Ready,
     section: Section,
     model: HabitViewModel,
-    onSwitch: () -> Unit,
-    onAdd: () -> Unit
+    onAdd: () -> Unit,
+    onExport: () -> Unit
 ) {
     val habit = state.habit
     val progress = state.progress
     if (section != Section.Calendar) {
         Surface(
-            onClick = onSwitch,
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.primaryContainer,
             modifier = Modifier.fillMaxWidth()
@@ -166,9 +221,9 @@ private fun HabitPage(
                 Icon(Icons.Default.DateRange, null)
                 Text(
                     habit.name, Modifier.weight(1f), fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleLarge,
                     maxLines = 2, overflow = TextOverflow.Ellipsis
                 )
-                Icon(Icons.Default.KeyboardArrowDown, "切換習慣")
             }
         }
     }
@@ -176,7 +231,6 @@ private fun HabitPage(
         Section.Calendar -> HabitCalendarView(
             name = habit.name,
             progress = progress,
-            onSwitch = onSwitch,
             onSetChecked = { date, checked -> model.setChecked(habit.id, date, checked) },
             onNavigate = model::navigateMonth,
             onToday = model::goToToday
@@ -190,21 +244,23 @@ private fun HabitPage(
             model.updateReminder(habit.id, enabled, times)
         }
         Section.Habit -> HabitItemSettingsView(
-            habit, onRename = { model.rename(habit.id, it) }, onAdd = onAdd,
+            habit, onRename = { model.rename(habit.id, it) }, onAdd = onAdd, onExport = onExport,
             onDelete = { model.deleteHabit(habit.id) }
         )
-        Section.Settings -> Unit
+        Section.Daily, Section.Settings -> Unit
     }
 }
 
+private val pages = listOf(
+    Triple(Section.Daily, "每日打卡", Icons.Default.Done),
+    Triple(Section.Calendar, "月曆打卡", Icons.Default.DateRange),
+    Triple(Section.Stats, "數據統計", Icons.Default.CheckCircle),
+    Triple(Section.Reminders, "提醒設定", Icons.Default.Notifications),
+    Triple(Section.Habit, "項目設定", Icons.Default.Edit)
+)
+
 @Composable
 private fun HabitNavigation(selected: Section, onSelect: (Section) -> Unit) {
-    val pages = listOf(
-        Triple(Section.Calendar, "月曆打卡", Icons.Default.DateRange),
-        Triple(Section.Stats, "數據統計", Icons.Default.CheckCircle),
-        Triple(Section.Reminders, "提醒設定", Icons.Default.Notifications),
-        Triple(Section.Habit, "項目設定", Icons.Default.Edit)
-    )
     NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
         for ((page, label, icon) in pages) {
             NavigationBarItem(
@@ -214,36 +270,6 @@ private fun HabitNavigation(selected: Section, onSelect: (Section) -> Unit) {
                 label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 colors = NavigationBarItemDefaults.colors(selectedTextColor = MaterialTheme.colorScheme.primary)
             )
-        }
-    }
-}
-
-@Composable
-private fun HabitDrawer(habits: List<Habit>, selected: Int?, onSelect: (Int) -> Unit, onAdd: () -> Unit) {
-    ModalDrawerSheet(modifier = Modifier.width(320.dp)) {
-        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(
-                "我的習慣（${habits.size}）", Modifier.padding(8.dp),
-                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold
-            )
-            HorizontalDivider()
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(habits, key = { it.id }) { habit ->
-                    NavigationDrawerItem(
-                        label = { Text(habit.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                        selected = habit.id == selected,
-                        onClick = { onSelect(habit.id) },
-                        icon = {
-                            Icon(if (habit.id == selected) Icons.Default.CheckCircle else Icons.Default.DateRange, null)
-                        }
-                    )
-                }
-            }
-            Button(onClick = onAdd, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                Icon(Icons.Default.Add, null)
-                Spacer(Modifier.width(8.dp))
-                Text("新增習慣打卡")
-            }
         }
     }
 }

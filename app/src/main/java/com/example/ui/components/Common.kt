@@ -75,7 +75,7 @@ internal fun ConfirmDialog(
 }
 
 @Composable
-internal fun AddHabitDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit) {
+internal fun AddHabitDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit, onImport: () -> Unit) {
     var name by rememberSaveable { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -83,14 +83,21 @@ internal fun AddHabitDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit) {
         modifier = Modifier.padding(horizontal = 20.dp).widthIn(max = 420.dp).fillMaxWidth(),
         title = { Text("新增習慣") },
         text = {
-            OutlinedTextField(
-                value = name, onValueChange = { name = it },
-                label = { Text("習慣名稱") },
-                placeholder = { Text("例如：每天閱讀 30 分鐘") },
-                singleLine = true,
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth().testTag("add_habit_input")
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it },
+                    label = { Text("習慣名稱") },
+                    placeholder = { Text("例如：每天閱讀 30 分鐘") },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth().testTag("add_habit_input")
+                )
+                OutlinedButton(
+                    onClick = onImport,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("import_habit")
+                ) { Text("匯入資料") }
+                Hint("選擇先前輸出的 .txt 檔，另建習慣並還原打卡紀錄與提醒。")
+            }
         },
         confirmButton = {
             Button(

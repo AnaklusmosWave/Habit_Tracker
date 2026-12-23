@@ -20,10 +20,12 @@ data class CalendarMonth(val month: YearMonth) {
 data class MonthProgress(
     val calendar: CalendarMonth,
     val today: LocalDate,
-    val checked: Set<LocalDate>
+    val checked: Set<LocalDate>,
+    val missed: Set<LocalDate> = emptySet()
 ) {
     val month = calendar.month
     val count = checked.count { it <= today && YearMonth.from(it) == month }
+    val missedCount = missed.count { it <= today && YearMonth.from(it) == month }
     val days = month.lengthOfMonth()
     val rate = count.toFloat() / days
 }

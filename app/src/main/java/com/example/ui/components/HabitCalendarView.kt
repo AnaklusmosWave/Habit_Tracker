@@ -9,9 +9,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -31,13 +28,11 @@ import androidx.compose.ui.unit.dp
 import com.example.util.MonthProgress
 import java.time.LocalDate
 import java.time.YearMonth
-import kotlin.math.roundToInt
 
 @Composable
 fun HabitCalendarView(
     name: String,
     progress: MonthProgress,
-    onSwitch: () -> Unit,
     onSetChecked: (LocalDate, Boolean) -> Unit,
     onNavigate: (Int) -> Unit,
     onToday: () -> Unit
@@ -45,67 +40,29 @@ fun HabitCalendarView(
     var removing by rememberSaveable { mutableStateOf<String?>(null) }
     val today = progress.today
     val colors = MaterialTheme.colorScheme
-    val done = today in progress.checked
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Surface(shape = RoundedCornerShape(22.dp), color = colors.primary) {
-            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        Modifier.weight(1f).heightIn(min = 48.dp)
-                            .clickable(onClickLabel = "切換習慣", onClick = onSwitch),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            name, Modifier.weight(1f, fill = false),
-                            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
-                            maxLines = 3, overflow = TextOverflow.Ellipsis
-                        )
-                        Icon(Icons.Default.KeyboardArrowDown, "切換習慣", Modifier.size(22.dp))
-                    }
-                    val thisMonth = progress.month == YearMonth.from(today)
+            Row(
+                Modifier.fillMaxWidth().padding(18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        name, style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "已完成 ${progress.count} 天　未完成 ${progress.missedCount} 天",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+                if (progress.month != YearMonth.from(today)) {
                     Button(
-                        onClick = { if (thisMonth) onSetChecked(today, !done) else onToday() },
-                        modifier = Modifier.testTag(if (thisMonth) "today_check_in" else "return_to_today")
-                            .semantics {
-                                if (thisMonth && done) stateDescription = "已完成，點選可取消今日打卡"
-                            },
+                        onClick = onToday, modifier = Modifier.testTag("return_to_today"),
                         colors = ButtonDefaults.buttonColors(containerColor = colors.onPrimary, contentColor = colors.primary),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-                    ) {
-                        if (thisMonth) {
-                            Icon(
-                                if (done) Icons.Default.CheckCircle else Icons.Default.Check,
-                                null, Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                        }
-                        Text(
-                            when {
-                                !thisMonth -> "回到本月"
-                                done -> "今日已完成"
-                                else -> "今日打卡"
-                            },
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(
-                            "${progress.month.monthValue} 月已完成 ${progress.count} / ${progress.days} 天",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Text("${(progress.rate * 100).roundToInt()}%", fontWeight = FontWeight.Bold)
-                    }
-                    LinearProgressIndicator(
-                        progress = { progress.rate },
-                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
-                        color = colors.onPrimary,
-                        trackColor = colors.onPrimary.copy(alpha = .22f)
-                    )
+                    ) { Text("回到本月", fontWeight = FontWeight.Bold) }
                 }
             }
         }
@@ -125,7 +82,7 @@ fun HabitCalendarView(
                     for (date in week) {
                         val checked = date in progress.checked
                         CalendarCell(
-                            date, progress.month, today, checked, modifier = Modifier.weight(1f)
+                            date, progress.month, today, checked, date in progress.missed, modifier = Modifier.weight(1f)
                         ) {
                             if (checked && date != today) removing = date.toString()
                             else onSetChecked(date, !checked)
@@ -143,10 +100,15 @@ fun HabitCalendarView(
                 Text("今天", Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.width(20.dp))
                 Box(Modifier.size(12.dp).background(colors.primary, CircleShape))
-                Text("已打卡", Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelMedium)
+                Text("已完成", Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.width(20.dp))
-                Text("可點選過去日期補登", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                Box(Modifier.size(12.dp).background(colors.errorContainer, CircleShape))
+                Text("未完成", Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelMedium)
             }
+            Text(
+                "點選日期可補登或改為完成", Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp),
+                style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant
+            )
         }
     }
     removing?.let { value ->
@@ -193,6 +155,7 @@ private fun CalendarCell(
     month: YearMonth,
     today: LocalDate,
     checked: Boolean,
+    missed: Boolean,
     modifier: Modifier,
     onClick: () -> Unit
 ) {
@@ -202,11 +165,13 @@ private fun CalendarCell(
     // Old versions allowed future check-ins. They can still be removed, never added.
     val enabled = date <= today || checked
     val fill = when {
+        missed -> colors.errorContainer
         checked && inMonth -> colors.primary
         checked || isToday -> colors.primaryContainer
         else -> Color.Transparent
     }
     val text = when {
+        missed -> colors.onErrorContainer
         checked && inMonth -> colors.onPrimary
         checked || isToday -> colors.primary
         !enabled -> colors.onSurfaceVariant.copy(alpha = .5f)
@@ -219,6 +184,7 @@ private fun CalendarCell(
                 contentDescription = "${date.year}年${date.monthValue}月${date.dayOfMonth}日" + if (isToday) "，今天" else ""
                 stateDescription = when {
                     checked -> "已打卡"
+                    missed -> "未完成"
                     !enabled -> "未到日期"
                     else -> "未打卡"
                 }
@@ -226,7 +192,7 @@ private fun CalendarCell(
             .clip(CircleShape)
             .clickable(
                 enabled = enabled, role = Role.Button,
-                onClickLabel = if (checked) "取消打卡" else "打卡", onClick = onClick
+                onClickLabel = if (checked) "取消打卡" else if (missed) "改為完成" else "打卡", onClick = onClick
             ),
         contentAlignment = Alignment.Center
     ) {

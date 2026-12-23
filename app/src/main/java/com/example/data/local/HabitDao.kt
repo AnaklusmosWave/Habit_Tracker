@@ -11,8 +11,14 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface HabitDao {
-    @Query("SELECT * FROM habits ORDER BY createdAt, id")
+    @Query("SELECT * FROM habits ORDER BY sortOrder, createdAt, id")
     fun getAllHabits(): Flow<List<Habit>>
+
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM habits")
+    suspend fun nextOrder(): Int
+
+    @Query("UPDATE habits SET sortOrder = :position WHERE id = :id")
+    suspend fun setOrder(id: Int, position: Int)
 
     @Query("SELECT * FROM habits WHERE id = :id")
     suspend fun getHabitById(id: Int): Habit?
@@ -36,25 +42,39 @@ interface HabitDao {
     suspend fun deleteAllHabits()
 
     @Query("""
-        SELECT dateString FROM check_ins
+        SELECT * FROM check_ins
         WHERE habitId = :id AND dateString >= :start AND dateString < :endExclusive
     """)
-    fun visibleDates(id: Int, start: String, endExclusive: String): Flow<List<String>>
+    fun visibleDates(id: Int, start: String, endExclusive: String): Flow<List<CheckIn>>
+
+    @Query("SELECT * FROM check_ins WHERE dateString = :date ORDER BY timestamp DESC, habitId")
+    fun recordsOn(date: String): Flow<List<CheckIn>>
+
+    @Query("SELECT * FROM check_ins WHERE habitId = :id ORDER BY dateString")
+    suspend fun allRecords(id: Int): List<CheckIn>
 
     @Query("""
         SELECT dateString FROM check_ins
-        WHERE habitId = :id AND dateString <= :through
+        WHERE habitId = :id AND completed = 1 AND dateString <= :through
         ORDER BY dateString DESC
     """)
     fun history(id: Int, through: String): Flow<List<String>>
 
-    // Set the requested state rather than toggling a potentially stale UI snapshot.
-    // The SELECT also makes a late tap after deleting this habit a no-op.
+    // A late swipe must not overwrite a record or recreate a deleted habit.
     @Query("""
-        INSERT OR IGNORE INTO check_ins (habitId, dateString, timestamp)
-        SELECT id, :date, :timestamp FROM habits WHERE id = :id
+        INSERT OR IGNORE INTO check_ins (habitId, dateString, timestamp, completed)
+        SELECT id, :date, :timestamp, :completed FROM habits WHERE id = :id
     """)
-    suspend fun addCheckIn(id: Int, date: String, timestamp: Long)
+    suspend fun addRecord(id: Int, date: String, timestamp: Long, completed: Boolean)
+
+    @Query("""
+        UPDATE check_ins SET completed = 1, timestamp = :timestamp
+        WHERE habitId = :id AND dateString = :date AND completed = 0
+    """)
+    suspend fun markCompleted(id: Int, date: String, timestamp: Long)
+
+    @Query("DELETE FROM check_ins WHERE habitId = :id AND dateString = :date AND timestamp = :timestamp")
+    suspend fun undoRecord(id: Int, date: String, timestamp: Long)
 
     @Query("DELETE FROM check_ins WHERE habitId = :id AND dateString = :date")
     suspend fun deleteCheckIn(id: Int, date: String)

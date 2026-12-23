@@ -33,7 +33,7 @@ class HabitSettingsTest {
         val app = ui.activity.application
         val dao = AppDatabase.getDatabase(app).habitDao()
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        waitFor(hasTestTag("today_check_in"))
+        waitFor(hasTestTag("habit_pages"))
         ui.onNodeWithText("項目設定").performClick()
         ui.onNodeWithTag("habit_settings_rename_input").performTextReplacement("每日散步")
         ui.onNodeWithText("提醒設定").performClick()
@@ -62,6 +62,6 @@ class HabitSettingsTest {
         ui.onNodeWithText("新增習慣").performClick()
         ui.onNodeWithTag("add_habit_input").performTextInput("重新開始")
         ui.onNodeWithTag("confirm_add_habit_button").performClick()
-        waitFor(hasTestTag("today_check_in"))
+        waitFor(hasTestTag("habit_pages"))
     }
 }
