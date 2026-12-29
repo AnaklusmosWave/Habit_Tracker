@@ -98,6 +98,22 @@ class HabitRepositoryTest {
     }
 
     @Test
+    fun onlyTodaysMissForTheSelectedHabitBreaksItsCurrentStreak() = runBlocking {
+        val selected = repository.addHabit("散步")
+        val other = repository.addHabit("閱讀")
+        repository.setChecked(selected, day.minusDays(1), true, day)
+        repository.recordToday(selected, false, day.minusDays(2))
+        repository.recordToday(other, false, day)
+        assertEquals(Streaks(1, 1, 1), repository.streaks(selected, day).first())
+
+        repository.recordToday(selected, false, day)
+        assertEquals(Streaks(0, 1, 1), repository.streaks(selected, day).first())
+
+        repository.setChecked(selected, day, false, day)
+        assertEquals(Streaks(1, 1, 1), repository.streaks(selected, day).first())
+    }
+
+    @Test
     fun textRoundTripKeepsBothResultsRemindersAndOriginalOrder() = runBlocking {
         val first = repository.addHabit("喝水 100% 💧\n%0A")
         val second = repository.addHabit("閱讀")

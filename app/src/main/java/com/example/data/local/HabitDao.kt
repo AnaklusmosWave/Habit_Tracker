@@ -50,6 +50,14 @@ interface HabitDao {
     @Query("SELECT * FROM check_ins WHERE dateString = :date ORDER BY timestamp DESC, habitId")
     fun recordsOn(date: String): Flow<List<CheckIn>>
 
+    @Query("""
+        SELECT EXISTS(
+            SELECT 1 FROM check_ins
+            WHERE habitId = :id AND dateString = :date AND completed = 0
+        )
+    """)
+    fun hasMissedCheckIn(id: Int, date: String): Flow<Boolean>
+
     @Query("SELECT * FROM check_ins WHERE habitId = :id ORDER BY dateString")
     suspend fun allRecords(id: Int): List<CheckIn>
 

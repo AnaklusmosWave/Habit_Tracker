@@ -45,9 +45,8 @@ class HabitRepository(private val database: AppDatabase) {
         dao.history(id, today.toString())
             .distinctUntilChanged()
             .map { StatsCalculator.calculate(it, today) }
-            .combine(dailyRecords(today)) { streaks, records ->
-                if (records.any { it.habitId == id && !it.completed }) streaks.copy(current = 0)
-                else streaks
+            .combine(dao.hasMissedCheckIn(id, today.toString()).distinctUntilChanged()) { streaks, missedToday ->
+                if (missedToday) streaks.copy(current = 0) else streaks
             }
             .flowOn(Dispatchers.Default)
 
