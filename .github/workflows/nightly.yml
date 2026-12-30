@@ -36,7 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           PROJECT_ROOT="$GITHUB_WORKSPACE"
-          if [ -x "$GITHUB_WORKSPACE/android/gradlew" ]; then
+          if [ -f "$GITHUB_WORKSPACE/android/gradlew" ]; then
             PROJECT_ROOT="$GITHUB_WORKSPACE/android"
           fi
           echo "PROJECT_ROOT=$PROJECT_ROOT" >> "$GITHUB_ENV"
@@ -86,7 +86,15 @@ jobs:
             printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/signing/release.jks"
             test -s "$RUNNER_TEMP/signing/release.jks" || { echo "::error::Decoded release keystore is empty"; exit 1; }
             chmod 600 "$RUNNER_TEMP/signing/release.jks"
-            if [ -n "${KEY_ALIAS:-}" ] && [ "$KEY_ALIAS" != "upload" ]; then
+            if [ -z "${KEY_ALIAS:-}" ]; then
+              mapfile -t KEY_ALIASES < <(keytool -list -v -keystore "$RUNNER_TEMP/signing/release.jks" -storepass "$STORE_PASSWORD" | sed -n 's/^Alias name: //p')
+              if [ "${#KEY_ALIASES[@]}" -ne 1 ]; then
+                echo "::error::Set KEY_ALIAS to identify the release key in the keystore."
+                exit 1
+              fi
+              KEY_ALIAS="${KEY_ALIASES[0]}"
+            fi
+            if [ "$KEY_ALIAS" != "upload" ]; then
               cp "$RUNNER_TEMP/signing/release.jks" "$RUNNER_TEMP/signing/release-original.jks"
               keytool -changealias -keystore "$RUNNER_TEMP/signing/release.jks" -alias "$KEY_ALIAS" -destalias upload -storepass "$STORE_PASSWORD" -keypass "$KEY_PASSWORD" >/dev/null
             fi
@@ -225,4 +233,6 @@ jobs:
         if: always()
         run: |
           rm -rf "$RUNNER_TEMP/signing"
-          rm -f "$PROJECT_ROOT/debug.keystore"
+          if [ -n "${PROJECT_ROOT:-}" ]; then
+            rm -f "$PROJECT_ROOT/debug.keystore"
+          fi
