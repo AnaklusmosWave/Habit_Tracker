@@ -19,3 +19,4 @@ local.properties
 *.keystore
 cryptographic_key/
 *.jks
+*.keystore.base64

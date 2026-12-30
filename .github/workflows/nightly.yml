@@ -1,12 +1,11 @@
 name: Nightly
 
-# 建置完成後更新同一個 nightly Release，不會每次新增一個 Release。
 on:
   push:
     branches: [main]
   schedule:
-    # UTC 月末 16:00 = 台灣次月 1 日 00:00；28-31 日涵蓋每種月份長度。
-    - cron: "0 16 28-31 * *"
+    - cron: "0 0 1 * *"
+      timezone: "Asia/Taipei"
   workflow_dispatch:
 
 concurrency:
@@ -17,88 +16,163 @@ permissions:
   contents: write
 
 jobs:
-  schedule-check:
-    name: Check monthly schedule
-    runs-on: ubuntu-24.04
-    outputs:
-      should_build: ${{ steps.check.outputs.should_build }}
-    steps:
-      - name: Check Taiwan date
-        id: check
-        run: |
-          if [ "${GITHUB_EVENT_NAME}" != "schedule" ] || [ "$(TZ=Asia/Taipei date +%d)" = "01" ]; then
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "should_build=false" >> "$GITHUB_OUTPUT"
-          fi
-
   android:
-    name: Build signed release APK
-    needs: schedule-check
-    if: needs.schedule-check.outputs.should_build == 'true'
+    name: Build and publish nightly APK
     runs-on: ubuntu-24.04
     timeout-minutes: 40
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "9.3.1"
+      - name: Configure project root
+        run: |
+          set -euo pipefail
+          PROJECT_ROOT="$GITHUB_WORKSPACE"
+          if [ -x "$GITHUB_WORKSPACE/android/gradlew" ]; then
+            PROJECT_ROOT="$GITHUB_WORKSPACE/android"
+          fi
+          echo "PROJECT_ROOT=$PROJECT_ROOT" >> "$GITHUB_ENV"
 
       - name: Set up Android SDK
         run: |
           set -euo pipefail
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          MGR="$(find "$SDK/cmdline-tools" -type f -name sdkmanager 2>/dev/null | head -n1 || true)"
+          MGR="$(find "$SDK/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n1)"
+          [ -n "$MGR" ] || { echo "::error::Android SDK sdkmanager was not found"; exit 1; }
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
-          if [ -n "$MGR" ]; then
-            yes | "$MGR" --licenses > /dev/null 2>&1 || true
-            "$MGR" --install "platforms;android-36" "platform-tools"
-          fi
+          yes | "$MGR" --licenses > /dev/null 2>&1 || true
+          COMPILE_SDK="$(grep -RhoE 'release\([0-9]+(\.[0-9]+)?\)' "$PROJECT_ROOT/app/build.gradle.kts" "$PROJECT_ROOT/app/build.gradle" 2>/dev/null | head -n1 | grep -oE '[0-9]+(\.[0-9]+)?' || true)"
+          [ -n "$COMPILE_SDK" ] || { echo "::error::Unable to detect compileSdk"; exit 1; }
+          echo "COMPILE_SDK=$COMPILE_SDK" >> "$GITHUB_ENV"
+          "$MGR" --install "platform-tools" "platforms;android-$COMPILE_SDK" "build-tools;36.0.0"
+          test -d "$SDK/platforms/android-$COMPILE_SDK" || { echo "::error::platforms;android-$COMPILE_SDK was not installed"; exit 1; }
 
-      - name: Decode release keystore
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      - name: Cache Gradle
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', '**/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - name: Test and lint
         run: |
           set -euo pipefail
-          if [ -z "${KEYSTORE_BASE64:-}" ]; then
-            echo "::error::Set the KEYSTORE_BASE64 repository secret to the base64-encoded release keystore."
-            exit 1
-          fi
-          mkdir -p "$RUNNER_TEMP/keystore"
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/keystore/release.jks"
-          test -s "$RUNNER_TEMP/keystore/release.jks"
-          echo "KEYSTORE_PATH=$RUNNER_TEMP/keystore/release.jks" >> "$GITHUB_ENV"
+          cd "$PROJECT_ROOT"
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug
 
-      - name: Build release APK
+      - name: Prepare signing configuration
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/signing"
+          if [ -n "${KEYSTORE_BASE64:-}" ] && [ -n "${STORE_PASSWORD:-}" ] && [ -n "${KEY_PASSWORD:-}" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/signing/release.jks"
+            test -s "$RUNNER_TEMP/signing/release.jks" || { echo "::error::Decoded release keystore is empty"; exit 1; }
+            chmod 600 "$RUNNER_TEMP/signing/release.jks"
+            if [ -n "${KEY_ALIAS:-}" ] && [ "$KEY_ALIAS" != "upload" ]; then
+              cp "$RUNNER_TEMP/signing/release.jks" "$RUNNER_TEMP/signing/release-original.jks"
+              keytool -changealias -keystore "$RUNNER_TEMP/signing/release.jks" -alias "$KEY_ALIAS" -destalias upload -storepass "$STORE_PASSWORD" -keypass "$KEY_PASSWORD" >/dev/null
+            fi
+            echo "BUILD_MODE=release" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PATH=$RUNNER_TEMP/signing/release.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Release signing secrets are incomplete; falling back to a debug APK."
+            echo "BUILD_MODE=debug" >> "$GITHUB_ENV"
+            DEBUG_KEY="$PROJECT_ROOT/debug.keystore"
+            if [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
+              printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$DEBUG_KEY"
+            elif [ -f "$PROJECT_ROOT/debug.keystore.base64" ]; then
+              tr -d '[:space:]' < "$PROJECT_ROOT/debug.keystore.base64" | base64 -d > "$DEBUG_KEY"
+            fi
+            if [ ! -s "$DEBUG_KEY" ]; then
+              keytool -genkeypair -noprompt \
+                -keystore "$DEBUG_KEY" -storepass android -keypass android \
+                -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            chmod 600 "$DEBUG_KEY"
+          fi
+
+      - name: Build APK
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: 1.0.${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_ROOT"
+          if [ "$BUILD_MODE" = "release" ]; then
+            ./gradlew --no-daemon :app:assembleRelease
+          else
+            ./gradlew --no-daemon :app:assembleDebug
+          fi
+
+      - name: Sign, verify, and prepare artifact
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [ -z "${STORE_PASSWORD:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
-            echo "::error::Set the STORE_PASSWORD and KEY_PASSWORD repository secrets."
-            exit 1
-          fi
-          gradle --no-daemon --stacktrace assembleRelease
+          src="$(find "$PROJECT_ROOT/app/build/outputs/apk/$BUILD_MODE" -type f -name '*.apk' -print -quit)"
+          [ -n "$src" ] && [ -s "$src" ] || { echo "::error::$BUILD_MODE APK was not generated"; exit 1; }
 
-      - name: Collect APK and checksum
-        id: apk
-        run: |
-          set -euo pipefail
-          src=$(find app/build/outputs/apk/release -name '*.apk' -print -quit)
-          [ -n "$src" ] || { echo "::error::Release APK not found"; exit 1; }
-          cp "$src" habit-tracker-nightly.apk
-          sha256sum habit-tracker-nightly.apk | tee habit-tracker-nightly.apk.sha256
-          echo "sha=$(cut -d' ' -f1 habit-tracker-nightly.apk.sha256)" >> "$GITHUB_OUTPUT"
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
+          [ -n "$BUILD_TOOLS" ] || { echo "::error::Android build-tools were not found"; exit 1; }
+          ZIPALIGN="$BUILD_TOOLS/zipalign"
+          APKSIGNER="$BUILD_TOOLS/apksigner"
+          AAPT2="$BUILD_TOOLS/aapt2"
+          [ -x "$ZIPALIGN" ] && [ -x "$APKSIGNER" ] && [ -x "$AAPT2" ] || { echo "::error::Required Android build tools were not found"; exit 1; }
+
+          if [ "$BUILD_MODE" = "release" ]; then
+            "$APKSIGNER" sign --in "$src" --out "$src.signed.apk" \
+              --ks "$KEYSTORE_PATH" --ks-key-alias upload \
+              --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
+              --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true
+            mv "$src.signed.apk" "$src"
+            "$ZIPALIGN" -c -P 16 4 "$src"
+            "$AAPT2" dump badging "$src" > /dev/null
+            "$APKSIGNER" verify --verbose --print-certs --min-sdk-version 21 "$src"
+          else
+            "$ZIPALIGN" -c -P 16 4 "$src"
+            "$AAPT2" dump badging "$src" > /dev/null
+            "$APKSIGNER" verify --verbose --print-certs "$src"
+          fi
+
+          APK="Habit_Tracker-b${{ github.run_number }}-$BUILD_MODE.apk"
+          cp "$src" "$GITHUB_WORKSPACE/$APK"
+          sha256sum "$GITHUB_WORKSPACE/$APK" | awk '{print $1}' > "$GITHUB_WORKSPACE/$APK.sha256"
+          echo "APK_NAME=$APK" >> "$GITHUB_ENV"
+          echo "SHA256=$(cat "$GITHUB_WORKSPACE/$APK.sha256")" >> "$GITHUB_ENV"
+          echo "BUILD_COMMIT=${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
+          echo "BUILD_TIME=$(TZ=Asia/Taipei date '+%Y-%m-%d %H:%M:%S CST (UTC+8)')" >> "$GITHUB_ENV"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Habit_Tracker-b${{ github.run_number }}-${{ env.BUILD_MODE }}
+          path: |
+            ${{ env.APK_NAME }}
+            ${{ env.APK_NAME }}.sha256
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Point nightly tag at this commit
         env:
@@ -106,14 +180,12 @@ jobs:
         run: |
           set -euo pipefail
           if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/nightly" > /dev/null 2>&1; then
-            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/nightly" \
-              -F sha="${GITHUB_SHA}" -F force=true > /dev/null
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/nightly" -F sha="${GITHUB_SHA}" -F force=true >/dev/null
           else
-            gh api -X POST "repos/${GITHUB_REPOSITORY}/git/refs" \
-              -f ref="refs/tags/nightly" -f sha="${GITHUB_SHA}" > /dev/null
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/nightly" -f sha="${GITHUB_SHA}" >/dev/null
           fi
 
-      - name: Clear previous nightly assets
+      - name: Clean old nightly assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -121,25 +193,36 @@ jobs:
           if gh release view nightly > /dev/null 2>&1; then
             gh release view nightly --json assets --jq '.assets[].name' |
               while IFS= read -r asset; do
-                [ -z "$asset" ] || gh release delete-asset nightly "$asset" --yes
+                case "$asset" in
+                  Habit_Tracker-b*.apk|Habit_Tracker-b*.apk.sha256)
+                    if [ "$asset" != "$APK_NAME" ] && [ "$asset" != "$APK_NAME.sha256" ]; then
+                      gh release delete-asset nightly "$asset" --yes
+                    fi
+                    ;;
+                esac
               done
           fi
 
       - name: Update nightly release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
         with:
           tag_name: nightly
-          name: Nightly · build ${{ github.run_number }}
+          name: Nightly Build (#${{ github.run_number }}) (${{ env.BUILD_MODE }})
           prerelease: true
           fail_on_unmatched_files: true
           body: |
-            Habit Tracker signed release APK（每次更新都覆蓋此 Release）。
-
-            - build: `${{ github.run_number }}`
-            - version: `1.0`
-            - commit: `${{ github.sha }}`
-            - sha256: `${{ steps.apk.outputs.sha }}`
-            - trigger: `${{ github.event_name }}` by `${{ github.actor }}`
+            建置時間：`${{ env.BUILD_TIME }}`
+            建置模式：`${{ env.BUILD_MODE }}`
+            分支：`${{ github.ref_name }}`
+            Commit：[${{ env.BUILD_COMMIT }}](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }})
+            sha256：`${{ env.SHA256 }}`
+            trigger：`${{ github.event_name }}` by `${{ github.actor }}`
           files: |
-            habit-tracker-nightly.apk
-            habit-tracker-nightly.apk.sha256
+            ${{ env.APK_NAME }}
+            ${{ env.APK_NAME }}.sha256
+
+      - name: Clean signing temporary files
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/signing"
+          rm -f "$PROJECT_ROOT/debug.keystore"
